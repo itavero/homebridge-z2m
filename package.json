@@ -95,7 +95,7 @@
     "tsx": "^4.23.15",
     "typescript": "^7.0.2",
     "vitest": "^5.0.1",
-    "vitest-mock-extended": "^5.1.1",
+    "vitest-mock-extended": "^6.0.1",
     "vitest-sonar-reporter": "^3.0.0",
     "vitest-when": "^1.0.0"
   },

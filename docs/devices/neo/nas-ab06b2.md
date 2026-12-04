@@ -38,7 +38,7 @@ This is the information provided by Zigbee2MQTT for this device:
       "alarm_sound",
       "alarm_light",
       "alarm_sound_light",
-      "normal"
+      "no_alarm"
     ]
   },
   {
@@ -48,6 +48,10 @@ This is the information provided by Zigbee2MQTT for this device:
     "type": "binary",
     "property": "alarm_switch",
     "description": "Enable alarm",
+    "homeassistant": {
+      "type": "siren",
+      "name": "Siren"
+    },
     "value_on": "ON",
     "value_off": "OFF"
   },
@@ -115,7 +119,7 @@ This is the information provided by Zigbee2MQTT for this device:
     "access": 1,
     "type": "binary",
     "property": "charging",
-    "description": "Charging status",
+    "description": "Wired USB-C charging status (solar charging not monitored by hardware)",
     "value_on": true,
     "value_off": false
   },

@@ -22,6 +22,9 @@ the Repenic Ltd. RD-250ZG
 * [Lightbulb](../../light.md)
   * Brightness
   * On
+* [Stateless Programmable Switch](../../action.md)
+  * Programmable Switch Event
+  * Service Label Index
 
 
 # Related

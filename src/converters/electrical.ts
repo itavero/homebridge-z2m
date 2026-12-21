@@ -1,3 +1,4 @@
+import FakeGatoHistoryModule from 'fakegato-history';
 import { Characteristic, Service } from 'homebridge';
 import { hap } from '../hap';
 import { groupByEndpoint } from '../helpers';
@@ -129,6 +130,148 @@ function getOrAddCustomCharacteristic(service: Service, name: string, factory: (
   return service.addCharacteristic(factory());
 }
 
+interface EveHistoryService {
+  addEntry(entry: { time: number; power?: number }): void;
+}
+
+// fakegato-history stores its "global" timer and storage on the homebridge object it was
+// given. It keeps a single module-level reference to the last one, so all electrical
+// sensors must share one context; otherwise teardown of one sensor touches another's.
+interface FakeGatoHomebridge {
+  hap?: unknown;
+  user?: { storagePath(): string };
+  globalFakeGatoTimer?: {
+    getSubscriber?(service: EveHistoryService): unknown;
+    unsubscribe(service: EveHistoryService): void;
+  };
+  globalFakeGatoStorage?: {
+    getWriter?(service: EveHistoryService): unknown;
+    delWriter(service: EveHistoryService): void;
+  };
+}
+
+interface FakeGatoWriter {
+  service?: EveHistoryService;
+  storage?: string;
+  storageHandler?: { writeFile(path: string, data: string, encoding: string, callback: (error: unknown) => void): void };
+  path?: string;
+  fileName?: string;
+  callback?: unknown;
+}
+
+let fakeGatoHomebridge: FakeGatoHomebridge | undefined;
+
+function getFakeGatoHomebridge(accessory: BasicAccessory): FakeGatoHomebridge {
+  if (fakeGatoHomebridge === undefined) {
+    const platform = (accessory as unknown as { platform?: { api?: { user?: { storagePath?: () => string } } } }).platform;
+    const storagePath = platform?.api?.user?.storagePath?.() ?? process.cwd();
+    fakeGatoHomebridge = { hap, user: { storagePath: () => storagePath } };
+  }
+  return fakeGatoHomebridge;
+}
+
+// Duration covered by a single Eve history sample. FakeGato averages samples by count,
+// so reports are collapsed into equal-length, time-weighted average samples to make its
+// average match the actual energy usage.
+const EVE_HISTORY_SAMPLE_INTERVAL_SECONDS = 60;
+
+// Maximum time a single report is trusted to represent. Longer gaps between reports are
+// discarded instead of being attributed to the last known value.
+const EVE_HISTORY_MAX_HOLD_SECONDS = 10 * 60;
+
+const TIME_EPSILON = 1e-9;
+
+// fakegato retries a queued write every 100 ms and has no way to cancel that retry.
+// Deleting the writer while a retry is pending makes it dereference a missing writer,
+// which throws outside any of our try/catch blocks and leaves the shared storage stuck.
+// Instead the writer is retired in place: it keeps answering lookups (through a WeakRef,
+// so the removed accessory can still be collected) but discards any pending write.
+function retireStorageWriter(storage: NonNullable<FakeGatoHomebridge['globalFakeGatoStorage']>, service: EveHistoryService): void {
+  const writer = storage.getWriter?.(service) as FakeGatoWriter | undefined;
+  if (writer === undefined) {
+    return;
+  }
+
+  const weakService = new WeakRef(service);
+  Object.defineProperty(writer, 'service', {
+    get: () => weakService.deref(),
+    configurable: true,
+  });
+
+  writer.storage = 'fs';
+  writer.path = '';
+  writer.fileName = '';
+  writer.callback = undefined;
+  writer.storageHandler = {
+    // Discard the write; the entry itself stays, as fakegato may still retry it and
+    // deleting it is exactly what would make the retry throw.
+    writeFile: (_path, _data, _encoding, callback) => callback(null),
+  };
+}
+
+/**
+ * Collapses bursts of power reports into fixed-length samples, each holding the
+ * time-weighted average power of exactly one interval. A burst of reports within a
+ * minute thus counts as a single (averaged) sample for that minute.
+ */
+export class PowerHistorySampler {
+  private lastPower: number | undefined;
+  private lastTimeSeconds: number | undefined;
+  private pendingPowerSeconds = 0;
+  private pendingSeconds = 0;
+
+  constructor(
+    private readonly intervalSeconds: number = EVE_HISTORY_SAMPLE_INTERVAL_SECONDS,
+    private readonly maxHoldSeconds: number = EVE_HISTORY_MAX_HOLD_SECONDS
+  ) {}
+
+  /** Adds a power report (in W) at the given time (in seconds). Returns the samples whose interval completed. */
+  add(power: number, timeSeconds: number): { time: number; power: number }[] {
+    const samples: { time: number; power: number }[] = [];
+    if (this.lastPower !== undefined && this.lastTimeSeconds !== undefined) {
+      const elapsed = timeSeconds - this.lastTimeSeconds;
+      if (elapsed < 0) {
+        // Ignore out-of-order reports completely: replacing the baseline would make
+        // the next interval overlap with a sample that was already emitted.
+        return samples;
+      }
+      if (elapsed > this.maxHoldSeconds) {
+        // Too long since the last report: don't pretend the old value held all this time.
+        this.pendingPowerSeconds = 0;
+        this.pendingSeconds = 0;
+      } else if (elapsed > 0) {
+        let remaining = elapsed;
+        let consumed = 0;
+        while (remaining > TIME_EPSILON) {
+          const chunk = Math.min(remaining, Math.max(0, this.intervalSeconds - this.pendingSeconds));
+          this.pendingPowerSeconds += this.lastPower * chunk;
+          this.pendingSeconds += chunk;
+          remaining -= chunk;
+          consumed += chunk;
+          if (this.pendingSeconds + TIME_EPSILON >= this.intervalSeconds) {
+            samples.push({
+              time: Math.round(this.lastTimeSeconds + consumed),
+              power: this.pendingPowerSeconds / this.pendingSeconds,
+            });
+            this.pendingPowerSeconds = 0;
+            this.pendingSeconds = 0;
+          }
+        }
+      }
+    }
+    this.lastPower = power;
+    this.lastTimeSeconds = timeSeconds;
+    return samples;
+  }
+
+  reset(): void {
+    this.lastPower = undefined;
+    this.lastTimeSeconds = undefined;
+    this.pendingPowerSeconds = 0;
+    this.pendingSeconds = 0;
+  }
+}
+
 export class ElectricalSensorHandler implements ServiceHandler {
   protected log: BasicLogger;
   protected monitors: CharacteristicMonitor[] = [];
@@ -141,12 +284,49 @@ export class ElectricalSensorHandler implements ServiceHandler {
   private readonly currentExpose?: ExposesEntryWithProperty;
   private readonly energyExpose?: ExposesEntryWithProperty;
 
+  // Eve history service (optional). Exposes consumption history to the Eve app.
+  protected historyService?: EveHistoryService;
+  private fakeGatoHomebridge?: FakeGatoHomebridge;
+  private readonly historySampler = new PowerHistorySampler();
+
   constructor(accessory: BasicAccessory, electricalExposes: ElectricalExposes, endpoint: string | undefined) {
     this.log = accessory.log;
     this.serviceName = accessory.getDefaultServiceDisplayName(endpoint);
     this.identifier = ElectricalSensorHandler.generateIdentifier(endpoint);
 
     this.service = accessory.getOrAddService(createElectricalSensorService(this.serviceName, endpoint));
+
+    // Setup Eve history service (best effort; requires a real Homebridge accessory)
+    try {
+      const platformAccessory = accessory.getPlatformAccessory?.();
+      // Only create an Eve history service for single-endpoint accessories. Multi-endpoint
+      // devices share one PlatformAccessory, and fakegato-history reuses a single history
+      // service across handlers, which would corrupt per-endpoint histories.
+      if (platformAccessory !== undefined && endpoint === undefined) {
+        const homebridge = getFakeGatoHomebridge(accessory);
+        this.fakeGatoHomebridge = homebridge;
+        type FakeGatoHistoryFactory = (
+          homebridge: unknown
+        ) => new (
+          type: string,
+          accessory: unknown,
+          options?: { storage?: string; log?: BasicLogger; filename?: string; disableRepeatLastData?: boolean }
+        ) => EveHistoryService;
+        const FakeGatoHistoryService = (FakeGatoHistoryModule as unknown as FakeGatoHistoryFactory)(homebridge);
+        this.historyService = new FakeGatoHistoryService('energy', platformAccessory, {
+          storage: 'fs',
+          log: this.log,
+          // Use the accessory UUID: unique per accessory, unlike the display name.
+          filename: `${platformAccessory.UUID}_persist.json`,
+          // Don't repeat the last sample every 10 minutes: power readings only arrive
+          // when the device reports them, so repeated entries would be fabricated.
+          disableRepeatLastData: true,
+        });
+        accessory.log.debug(`Configured Eve history service for ${this.serviceName}`);
+      }
+    } catch (error) {
+      accessory.log.debug(`Eve history service not available for ${this.serviceName}: ${error}`);
+    }
 
     accessory.log.debug(`Configuring ElectricalSensor for ${this.serviceName}`);
 
@@ -214,6 +394,49 @@ export class ElectricalSensorHandler implements ServiceHandler {
 
   updateState(state: Record<string, unknown>): void {
     this.monitors.forEach((m) => m.callback(state, this.log));
+
+    // Feed Eve history service (best effort)
+    try {
+      if (this.historyService !== undefined) {
+        const power = this.powerExpose !== undefined ? state[this.powerExpose.property] : undefined;
+        if (typeof power === 'number' && Number.isFinite(power)) {
+          // Eve energy history encodes power * 10 in 16 bits (max 6553.5 W) and cannot
+          // represent export (negative) power, so clamp into 0..6553.5.
+          const clampedPower = Math.min(Math.max(power, 0), 6553.5);
+          const samples = this.historySampler.add(clampedPower, Date.now() / 1000);
+          for (const sample of samples) {
+            this.historyService.addEntry(sample);
+            this.log.debug(`Fed Eve history entry for ${this.serviceName}: ${JSON.stringify(sample)}`);
+          }
+        } else {
+          this.log.debug(`No power reading for ${this.serviceName}; skipping Eve history sample.`);
+        }
+      }
+    } catch (error) {
+      this.log.debug(`Eve history update failed for ${this.serviceName}: ${error}`);
+    }
+  }
+
+  /** Releases the Eve history timer/storage subscriptions when this handler is no longer used. */
+  remove(): void {
+    this.historySampler.reset();
+    if (this.historyService === undefined) {
+      return;
+    }
+
+    try {
+      const timer = this.fakeGatoHomebridge?.globalFakeGatoTimer;
+      if (timer !== undefined && timer.getSubscriber?.(this.historyService) !== undefined) {
+        timer.unsubscribe(this.historyService);
+      }
+      const storage = this.fakeGatoHomebridge?.globalFakeGatoStorage;
+      if (storage !== undefined && storage.getWriter?.(this.historyService) !== undefined) {
+        retireStorageWriter(storage, this.historyService);
+      }
+    } catch (error) {
+      this.log.debug(`Eve history teardown failed for ${this.serviceName}: ${error}`);
+    }
+    this.historyService = undefined;
   }
 
   static generateIdentifier(endpoint: string | undefined): string {

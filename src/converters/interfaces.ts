@@ -1,4 +1,4 @@
-import { Characteristic, Controller, Service } from 'homebridge';
+import { Characteristic, Controller, PlatformAccessory, Service } from 'homebridge';
 import { BasicLogger } from '../logger';
 import { ExposesEntry } from '../z2mModels';
 
@@ -6,6 +6,9 @@ export interface BasicAccessory {
   log: BasicLogger;
 
   displayName: string;
+
+  /** Underlying Homebridge PlatformAccessory, used for Eve history services. */
+  getPlatformAccessory?(): PlatformAccessory;
 
   getDefaultServiceDisplayName(subType: string | undefined): string;
 
@@ -33,6 +36,8 @@ export interface ServiceHandler {
   identifier: string;
   getableKeys: string[];
   updateState(state: Record<string, unknown>): void;
+  /** Optional cleanup, called when the handler is no longer needed (e.g. accessory removal). */
+  remove?(): void;
 }
 
 export interface ConverterConfigurationRegistry {

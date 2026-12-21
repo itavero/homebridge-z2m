@@ -467,6 +467,7 @@ export class Zigbee2mqttPlatform implements DynamicPlatformPlugin {
       if ((foundIndex < 0 && foundGroupIndex < 0) || this.isDeviceExcluded(this.accessories[i].accessory.context.device)) {
         // Not found or excluded; remove it.
         this.log.debug(`Removing accessory ${this.accessories[i].displayName} (${this.accessories[i].ieeeAddress})`);
+        this.accessories[i].remove();
         staleAccessories.push(this.accessories[i].accessory);
         this.accessories.splice(i, 1);
       }

@@ -336,6 +336,119 @@ describe('Light', () => {
     });
   });
 
+  describe('Light on a named endpoint (color components with suffixed properties)', () => {
+    // Based on the Aqara Ceiling Light T1M (CL-L02D) RGB ring. zigbee-herdsman-converters adds the
+    // endpoint suffix to the nested color features too (x_rgb, y_rgb), but inside the color object
+    // Zigbee2MQTT expects and reports the plain component names (x, y / hue, saturation).
+    const endpointLightExposes = (colorName: 'color_xy' | 'color_hs'): ExposesEntry[] => {
+      const components = colorName === 'color_xy' ? ['x', 'y'] : ['hue', 'saturation'];
+      return [
+        {
+          type: 'light',
+          endpoint: 'rgb',
+          features: [
+            {
+              type: 'binary',
+              name: 'state',
+              property: 'state_rgb',
+              endpoint: 'rgb',
+              access: 7,
+              value_on: 'ON',
+              value_off: 'OFF',
+              value_toggle: 'TOGGLE',
+            },
+            {
+              type: 'numeric',
+              name: 'brightness',
+              property: 'brightness_rgb',
+              endpoint: 'rgb',
+              access: 7,
+              value_min: 0,
+              value_max: 254,
+            },
+            {
+              type: 'composite',
+              name: colorName,
+              property: 'color_rgb',
+              endpoint: 'rgb',
+              access: 7,
+              features: components.map((name) => ({
+                type: 'numeric',
+                name: name,
+                property: `${name}_rgb`,
+                endpoint: 'rgb',
+                access: 7,
+              })),
+            },
+          ],
+        },
+      ] as ExposesEntry[];
+    };
+
+    const createHarness = (colorName: 'color_xy' | 'color_hs'): ServiceHandlersTestHarness => {
+      const harness = new ServiceHandlersTestHarness();
+      harness
+        .getOrAddHandler(hap.Service.Lightbulb, 'rgb')
+        .addExpectedCharacteristic('state', hap.Characteristic.On, true, 'state_rgb')
+        .addExpectedCharacteristic('brightness', hap.Characteristic.Brightness, true, 'brightness_rgb')
+        .addExpectedPropertyCheck('color_rgb')
+        .addExpectedCharacteristic('hue', hap.Characteristic.Hue, true)
+        .addExpectedCharacteristic('saturation', hap.Characteristic.Saturation, true);
+      harness.prepareCreationMocks();
+      harness.callCreators(endpointLightExposes(colorName));
+      harness.checkCreationExpectations();
+      harness.checkExpectedGetableKeys(['state_rgb', 'color_rgb']);
+      harness.clearMocks();
+      return harness;
+    };
+
+    afterEach(() => {
+      vi.resetAllMocks();
+    });
+
+    test('color_xy: HomeKit color is published with x and y keys', () => {
+      const harness = createHarness('color_xy');
+      harness
+        .getOrAddHandler(hap.Service.Lightbulb, 'rgb')
+        .callAndCheckHomeKitSetCallback('hue', 120)
+        .callAndCheckHomeKitSetCallback('saturation', 100);
+      harness.checkSetDataQueued({ color_rgb: { x: 0.17242, y: 0.7468 } });
+    });
+
+    test('color_xy: status update with x and y keys is handled', () => {
+      const harness = createHarness('color_xy');
+      harness.checkUpdateState(
+        '{"color_rgb":{"x":0.44416,"y":0.51657}}',
+        harness.generateServiceId(hap.Service.Lightbulb, 'rgb'),
+        new Map([
+          [hap.Characteristic.Hue, 60],
+          [hap.Characteristic.Saturation, 100],
+        ])
+      );
+    });
+
+    test('color_hs: HomeKit color is published with hue and saturation keys', () => {
+      const harness = createHarness('color_hs');
+      harness
+        .getOrAddHandler(hap.Service.Lightbulb, 'rgb')
+        .callAndCheckHomeKitSetCallback('hue', 300)
+        .callAndCheckHomeKitSetCallback('saturation', 100);
+      harness.checkSetDataQueued({ color_rgb: { hue: 300, saturation: 100 } });
+    });
+
+    test('color_hs: status update with hue and saturation keys is handled', () => {
+      const harness = createHarness('color_hs');
+      harness.checkUpdateState(
+        '{"color_rgb":{"hue":300,"saturation":100}}',
+        harness.generateServiceId(hap.Service.Lightbulb, 'rgb'),
+        new Map([
+          [hap.Characteristic.Hue, 300],
+          [hap.Characteristic.Saturation, 100],
+        ])
+      );
+    });
+  });
+
   describe('Hue White + Color Play COLOR_MODE (experimental)', () => {
     const deviceModelJson = `{
   "date_code": "20191218",

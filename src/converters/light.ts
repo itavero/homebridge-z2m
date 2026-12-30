@@ -281,6 +281,8 @@ class LightHandler implements ServiceHandler {
 
     if (this.colorExpose?.property !== undefined) {
       // Note: Components of color_xy and color_hs do not specify a range in zigbee-herdsman-converters
+      // Inside the color object, Zigbee2MQTT always uses the unsuffixed component names (x/y, hue/saturation),
+      // also for lights on a named endpoint, whose component properties get the endpoint suffix (e.g. x_rgb).
       const components = this.colorExpose.features
         .filter((e) => exposesHasProperty(e) && e.type === ExposesKnownTypes.NUMERIC)
         .map((e) => e as ExposesEntryWithProperty);
@@ -309,8 +311,8 @@ class LightHandler implements ServiceHandler {
       if (this.colorExpose.name === 'color_hs') {
         this.monitors.push(
           new NestedCharacteristicMonitor(this.colorExpose.property, [
-            new PassthroughCharacteristicMonitor(this.colorComponentAExpose.property, service, hap.Characteristic.Hue),
-            new PassthroughCharacteristicMonitor(this.colorComponentBExpose.property, service, hap.Characteristic.Saturation),
+            new PassthroughCharacteristicMonitor(this.colorComponentAExpose.name, service, hap.Characteristic.Hue),
+            new PassthroughCharacteristicMonitor(this.colorComponentBExpose.name, service, hap.Characteristic.Saturation),
           ])
         );
       } else if (this.colorExpose.name === 'color_xy') {
@@ -318,8 +320,8 @@ class LightHandler implements ServiceHandler {
           new ColorXyCharacteristicMonitor(
             service,
             this.colorExpose.property,
-            this.colorComponentAExpose.property,
-            this.colorComponentBExpose.property
+            this.colorComponentAExpose.name,
+            this.colorComponentBExpose.name
           )
         );
       }
@@ -500,8 +502,8 @@ class LightHandler implements ServiceHandler {
         ) {
           const data = {};
           data[this.colorExpose.property] = {};
-          data[this.colorExpose.property][this.colorComponentAExpose.property] = this.cached_hue;
-          data[this.colorExpose.property][this.colorComponentBExpose.property] = this.cached_saturation;
+          data[this.colorExpose.property][this.colorComponentAExpose.name] = this.cached_hue;
+          data[this.colorExpose.property][this.colorComponentBExpose.name] = this.cached_saturation;
           this.accessory.queueDataForSetAction(data);
         }
       }
@@ -529,8 +531,8 @@ class LightHandler implements ServiceHandler {
           const data = {};
           const xy = convertHueSatToXy(this.cached_hue, this.cached_saturation);
           data[this.colorExpose.property] = {};
-          data[this.colorExpose.property][this.colorComponentAExpose.property] = xy[0];
-          data[this.colorExpose.property][this.colorComponentBExpose.property] = xy[1];
+          data[this.colorExpose.property][this.colorComponentAExpose.name] = xy[0];
+          data[this.colorExpose.property][this.colorComponentBExpose.name] = xy[1];
           this.accessory.queueDataForSetAction(data);
         }
       }

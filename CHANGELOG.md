@@ -10,6 +10,7 @@ Since version 1.0.0, we try to follow the [Semantic Versioning](https://semver.o
 ### Fixed
 
 - Config validation now skips malformed entries in `devices` without an `id` and logs a warning instead of marking the full plugin configuration invalid. (fixes [#1099](https://github.com/itavero/homebridge-z2m/issues/1099))
+- Light: setting a color on a light with a named endpoint (e.g. the RGB ring of the Aqara Ceiling Light T1M) now sends `x`/`y` (or `hue`/`saturation`) inside the color object instead of the endpoint-suffixed `x_rgb`/`y_rgb`, which Zigbee2MQTT ignored. Color state updates from such lights are read with the same keys. (fixes [#1286](https://github.com/itavero/homebridge-z2m/issues/1286))
 ## [1.11.2] - 2026-04-09
 
 ### Fixed

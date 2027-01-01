@@ -87,7 +87,7 @@
     "@types/node": "^26.2.0",
     "@types/semver": "^7.7.1",
     "@vitest/coverage-v8": "^5.0.1",
-    "aedes": "^1.0.2",
+    "aedes": "^2.2.1",
     "homebridge": "^2.4.0",
     "release-it": "^21.1.0",
     "rimraf": "^6.1.3",

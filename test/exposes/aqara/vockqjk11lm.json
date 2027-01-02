@@ -32,6 +32,15 @@
     "unit": "mV"
   },
   {
+    "name": "power_outage_count",
+    "label": "Power outage count",
+    "access": 1,
+    "type": "numeric",
+    "property": "power_outage_count",
+    "description": "Number of power outages",
+    "category": "diagnostic"
+  },
+  {
     "name": "air_quality",
     "label": "Air quality",
     "access": 5,

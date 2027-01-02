@@ -103,6 +103,26 @@
             "description": "Restore previous color_temp on cold power on"
           }
         ]
+      },
+      {
+        "name": "level_config",
+        "label": "Level config",
+        "access": 7,
+        "type": "composite",
+        "property": "level_config",
+        "description": "Configure genLevelCtrl",
+        "features": [
+          {
+            "name": "dim_to_warm",
+            "label": "Dim to warm",
+            "access": 7,
+            "type": "binary",
+            "property": "dim_to_warm",
+            "description": "When enabled, a brightness change in color temperature mode also changes the color temperature",
+            "value_on": true,
+            "value_off": false
+          }
+        ]
       }
     ]
   },

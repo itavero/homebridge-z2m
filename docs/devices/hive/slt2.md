@@ -18,6 +18,8 @@ the Hive SLT2
   * Battery Level
   * Charging State
   * Status Low Battery
+* [Temperature Sensor](../../sensors.md)
+  * Current Temperature
 
 
 # Related
